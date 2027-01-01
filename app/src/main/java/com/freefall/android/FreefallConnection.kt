@@ -43,6 +43,7 @@ class FreefallConnection(
     @Volatile private var socket: WebSocket? = null
     @Volatile private var sessionId: String? = null
     @Volatile private var closedByUser = false
+    @Volatile private var reportedFrameHold: String? = null
 
     fun connect(rawUrl: String) {
         val url = normalizeUrl(rawUrl)
@@ -65,16 +66,25 @@ class FreefallConnection(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                val message = if (response?.code == 401) {
-                    "Brain rejected the token. Check FREEFALL_MCP_TOKEN."
-                } else {
-                    t.message ?: "Connection failed"
+                val message = when (response?.code) {
+                    401 -> "Brain rejected the bearer token (HTTP 401). Check that the app token exactly matches FREEFALL_MCP_TOKEN."
+                    403 -> "Brain refused the connection (HTTP 403). Check the remote-listener settings and access policy."
+                    null -> t.message ?: "Connection failed. Check the computer IP, port, Wi-Fi/LAN, and firewall."
+                    else -> "WebSocket handshake failed (HTTP ${response.code} ${response.message}). Check the URL and desktop brain."
                 }
                 listener.onDisconnected(message)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (!closedByUser) listener.onDisconnected("Brain disconnected ($code): $reason")
+                if (!closedByUser) {
+                    val hint = when {
+                        reason.contains("serves only the app", ignoreCase = true) -> " Start a separate remote freefall serve process; the desktop GUI's owner-only brain cannot accept this remote client."
+                        reason.contains("invalid session.create", ignoreCase = true) -> " Check that the desktop brain is Freefall 0.6.0 and that the session mode is allowed."
+                        reason.contains("drive", ignoreCase = true) -> " Drive may need to be enabled in the desktop Freefall settings."
+                        else -> ""
+                    }
+                    listener.onDisconnected("Brain disconnected ($code): $reason$hint")
+                }
             }
         })
     }
@@ -83,9 +93,26 @@ class FreefallConnection(
         listener.onStatus(message)
     }
 
-    fun sendTask(text: String): Boolean {
+    fun sendTask(text: String, spoken: Boolean = false): Boolean {
         if (sessionId == null || !FreefallRuntime.captureActive || text.isBlank()) return false
-        return sendEvent("input.text.append", JSONObject().put("text", text.trim()))
+        val data = JSONObject().put("text", text.trim())
+        if (spoken) data.put("spoken", true)
+        return sendEvent("input.text.append", data)
+    }
+
+    /** Tell the brain when frames are intentionally withheld for privacy. */
+    fun reportFramesHeld(reason: String?) {
+        if (sessionId == null || reason == reportedFrameHold) return
+        reportedFrameHold = reason
+        val state = JSONObject()
+            .put("held", JSONArray())
+            .put("pointer", JSONObject().put("x", 0).put("y", 0))
+            .put("drive_consent", FreefallRuntime.driveConsent)
+        if (!reason.isNullOrBlank()) {
+            state.put("frames_held", reason.take(200))
+            state.put("frames_held_since", sessionSeconds())
+        }
+        sendEvent("client.state", state)
     }
 
     fun sendFrame(jpeg: ByteArray, width: Int, height: Int, sequence: Int, capturedSeconds: Double): Boolean {
@@ -163,6 +190,7 @@ class FreefallConnection(
         when (type) {
             "session.created" -> {
                 sessionId = data.optString("session").takeIf { it.isNotBlank() }
+                reportedFrameHold = null
                 listener.onSessionCreated(
                     data.optString("provider").takeIf { it.isNotBlank() && it != "null" },
                     data.optString("decider").takeIf { it.isNotBlank() && it != "null" },
