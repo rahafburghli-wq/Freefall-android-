@@ -24,6 +24,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ -f bootstrap/SHA256SUMS ]]; then sha256sum -c bootstrap/SHA256SUMS; fi
           cat bootstrap/part-*.b64 | tr -d '\r\n' | base64 --decode > /tmp/freefall-android.tar.gz
           tar -tzf /tmp/freefall-android.tar.gz > /tmp/freefall-archive-files.txt
           tar --exclude='./.github/workflows/bootstrap-and-build.yml' -xzf /tmp/freefall-android.tar.gz -C .
