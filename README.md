@@ -4,13 +4,13 @@ An Android client for the Freefall 0.6.0 desktop brain. This is a native Kotlin/
 
 ## What it does in this first port
 
-- Connects to a running Freefall brain over the v1 WebSocket protocol at `/v1/session`.
-- Sends typed task requests and receives task/status messages.
+- Connects to a running Freefall brain over the v1 WebSocket protocol at `/v1/session`. Connection, dry-run and guide do not require Android Accessibility.
+- Sends typed tasks and push-to-talk voice tasks. Voice uses Android's microphone permission and speech-recognition service, then marks the transcript as spoken in the Freefall protocol; raw microphone audio is not streamed to the brain.
 - Requests Android's system MediaProjection permission before any screen frames are sent.
 - Captures the phone display, resizes frames to a maximum width of 1600 px, JPEG-compresses them, and sends the v1 binary frame packet followed by `media.frame.meta`.
-- Uses an explicitly enabled Android AccessibilityService for visible UI element discovery and a limited set of phone actions.
+- Uses an explicitly enabled Android AccessibilityService for visible UI element discovery, password-field masking and a limited set of phone touch actions. Drive requires this service; connecting and dry-run/guide do not.
 - Supports `dry-run` by default, `guide` (never acts), and `drive` only after a separate explicit consent checkbox. Each action confirmation is still handled separately.
-- Excludes password-type accessibility nodes and masks detected password rectangles in the outgoing screenshot when Android exposes those fields to accessibility.
+- Excludes password-type accessibility nodes and masks detected password rectangles in outgoing screenshots when Android exposes those fields to accessibility. Without Accessibility, the app requires a separate explicit confirmation before sharing unmasked frames.
 
 ## Important limitations
 
@@ -19,9 +19,13 @@ This is an experimental first Android client, not a complete port of the Windows
 - The Python Freefall brain is **not** bundled in the APK. Run the brain on a Windows or Linux computer and connect the phone to it over a trusted network.
 - The v0.6.0 protocol's `platform` enum has only `macos`, `windows`, and `linux`. For compatibility, this client reports `linux` (Ctrl-style shortcut convention) while identifying itself as `freefall-android/0.1.0`. This is a documented compatibility shim, not a claim that Android is an upstream platform.
 - Android Drive currently supports basic screen-coordinate click/double-click, drag, scroll, focused text entry, a limited set of keys, and accessibility element click/focus/type. `type` currently replaces the accessible text field value rather than simulating character-by-character typing. Unsupported commands fail closed.
-- Guide annotations, voice input/output, Live, Private/app-only capture, memory, routines, drawing overlays, target-app management, clipboard image copy, keyboard shortcuts/modifier chords, screen-rotation reconfiguration, and the complete desktop input surface are not implemented yet.
-- Android accessibility implementations vary. Password nodes are filtered and detectable password rectangles are masked. A frame is withheld whenever an accessibility root cannot be inspected or the secure-field walk reaches its safety cap. Even so, apps may hide secure content from Android accessibility altogether; masking is a safeguard, not a guarantee. Avoid sharing a screen containing information you do not want sent to your configured Freefall brain/provider.
-- The app requests Accessibility separately from screen capture. Do not enable Drive unless you intend to let Freefall perform actions on your phone. Android's persistent foreground notification includes a Stop action.
+- Voice input is push-to-talk speech-to-text. Voice output, Live, Private/app-only capture, memory, routines, drawing overlays, target-app management, clipboard image copy, keyboard shortcuts/modifier chords, screen-rotation reconfiguration, and the complete desktop input surface are not implemented yet.
+- Android accessibility implementations vary. With Accessibility enabled, password nodes are filtered and detectable password rectangles are masked. A frame is withheld whenever an accessibility root cannot be inspected. If Accessibility is off, the app offers an explicit unmasked-sharing override; only choose it when the visible screen is safe to transmit. Android may hide secure windows, but password masking is not a guarantee.
+- The app requests microphone, Accessibility and screen capture separately. Drive requires Accessibility plus explicit consent and can perform touch gestures on this Android phone; it does not move the mouse on the Windows/Linux computer. Android's persistent foreground notification includes a Stop action.
+
+## Voice input and permissions
+
+Tap **Speak a task** after connecting and starting screen sharing. On first use Android asks for microphone permission. The app prefers on-device recognition when available; otherwise the phone's configured speech recognizer may process the audio. Only recognized text is sent to Freefall with `spoken: true`; the raw microphone recording is not uploaded by this client.
 
 ## Requirements
 
@@ -56,7 +60,7 @@ Allow TCP port `8765` through the computer firewall only on the trusted private 
 
 **Drive mode:** Freefall 0.6.0 refuses a non-owner client asking for Drive unless `drive_allowed = true` is enabled in the desktop brain's Freefall configuration. Leave Drive off unless you intentionally configure this. The Android app also requires its own Drive checkbox and asks again before a task's Drive grant.
 
-In the Android app, enter `ws://COMPUTER_LAN_IP:8765/v1/session`, paste the same token, choose a mode, and connect. The app names the planner/provider and safety decider returned by the brain before letting you continue to screen sharing.
+In the Android app, enter `ws://COMPUTER_LAN_IP:8765/v1/session`, paste the same token, choose a mode, and connect. Use the computer's LAN IPv4 address, not `127.0.0.1` or `localhost`. The phone and computer must be on a network that can reach port 8765, and the computer firewall must allow TCP 8765 on the private network. The app names the planner/provider and safety decider returned by the brain before letting you continue to screen sharing.
 
 ### Network security warning
 
@@ -70,7 +74,7 @@ The desktop server's built-in remote WebSocket listener uses `ws://` and does no
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-A GitHub Actions workflow at `.github/workflows/android.yml` builds the debug APK on each push and pull request and uploads it as an artifact. This repository snapshot was authored without an Android SDK installed in the authoring environment, so a local APK build has not been verified here. The CI workflow is the first full Android toolchain build check.
+The GitHub Actions workflow at `.github/workflows/bootstrap-and-build.yml` builds the debug APK when Android source files change and uploads it as an artifact.
 
 ## Protocol and attribution
 
