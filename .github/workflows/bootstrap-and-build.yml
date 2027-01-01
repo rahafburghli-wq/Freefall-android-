@@ -23,39 +23,14 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Ensure Android source is present
+      - name: Verify Android source
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -f app/build.gradle.kts ]]; then
-            echo "Android source is already reconstructed in the repository."
-          else
-            if [[ -d bootstrap/part-01-fix ]]; then cat bootstrap/part-01-fix/*.b64 > bootstrap/part-01.b64; fi
-            if [[ -f bootstrap/SHA256SUMS ]]; then sha256sum -c bootstrap/SHA256SUMS; fi
-            cat bootstrap/part-*.b64 | tr -d '\\r\\n' | base64 --decode > /tmp/freefall-android.tar.gz
-            tar -tzf /tmp/freefall-android.tar.gz > /tmp/freefall-archive-files.txt
-            tar --exclude='./.github/workflows/bootstrap-and-build.yml' -xzf /tmp/freefall-android.tar.gz -C .
-            rm -rf bootstrap
-            python3 - <<'PY'
-            from pathlib import Path
-            readme = Path("README.md")
-            if readme.exists():
-                text = readme.read_text()
-                text = text.replace(
-                    "The protocol schema and upstream SBOM were copied from the supplied Freefall 0.6.0 source archive into `protocol/` and `docs/`. The original MIT license is included as `LICENSE`.",
-                    "The protocol schema was copied from the supplied Freefall 0.6.0 source archive into `protocol/`. The upstream SBOM was omitted from this Android-only repository snapshot. The original MIT license is included as `LICENSE`."
-                )
-                readme.write_text(text)
-            PY
-            rm -f .github/workflows/android.yml
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -A
-            if ! git diff --cached --quiet; then
-              git commit -m "Import Freefall Android source"
-              git push origin HEAD:main
-            fi
-          fi
+          test -f app/build.gradle.kts
+          test -f app/src/main/AndroidManifest.xml
+          test -f protocol/freefall-protocol.v1.json
+          echo "Android source files are present."
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
