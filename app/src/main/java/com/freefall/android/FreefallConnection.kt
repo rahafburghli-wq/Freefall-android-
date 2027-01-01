@@ -94,7 +94,7 @@ class FreefallConnection(
     }
 
     fun sendTask(text: String, spoken: Boolean = false): Boolean {
-        if (sessionId == null || !FreefallRuntime.captureActive || text.isBlank()) return false
+        if (sessionId == null || text.isBlank()) return false
         val data = JSONObject().put("text", text.trim())
         if (spoken) data.put("spoken", true)
         return sendEvent("input.text.append", data)
