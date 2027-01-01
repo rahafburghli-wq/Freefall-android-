@@ -5,6 +5,10 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
@@ -30,13 +34,18 @@ class MainActivity : Activity(), FreefallConnection.Listener {
     private lateinit var captureButton: Button
     private lateinit var taskInput: EditText
     private lateinit var sendButton: Button
+    private lateinit var voiceButton: Button
     private lateinit var statusText: TextView
     private lateinit var accessibilityButton: Button
     private var pendingConnection: FreefallConnection? = null
     private var captureStarted = false
     private var cleartextWarningAcceptedUrl: String? = null
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var speechListening = false
+    private var pendingVoiceStart = false
 
     private val captureRequestCode = 7102
+    private val microphoneRequestCode = 7103
 
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -50,6 +59,7 @@ class MainActivity : Activity(), FreefallConnection.Listener {
             captureStarted = true
             captureButton.text = "Stop screen sharing"
             sendButton.isEnabled = true
+            voiceButton.isEnabled = true
             setStatus("Screen sharing is active. Freefall can now see the screen.")
         } else {
             setStatus("Screen sharing was not approved. The session remains connected without frames.")
@@ -100,13 +110,13 @@ class MainActivity : Activity(), FreefallConnection.Listener {
         }, marginParams(bottom = 22))
 
         section(content, "BRAIN CONNECTION")
-        urlInput = field("WebSocket URL", "ws://192.168.1.10:8765/v1/session").also { content.addView(it, marginParams(bottom = 10)) }
+        urlInput = field("WebSocket URL", "").apply { hint = "ws://PC-LAN-IP:8765/v1/session" }.also { content.addView(it, marginParams(bottom = 10)) }
         tokenInput = field("Remote bearer token", "").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             contentDescription = "Remote bearer token, password field"
         }.also { content.addView(it, marginParams(bottom = 10)) }
         val tokenHelp = TextView(this).apply {
-            text = "Only needed when the desktop brain listens on your network. The token stays in memory and is not saved."
+            text = "On your computer, start the remote Freefall server and paste its token here. Use the computer LAN IP—not localhost or the phone IP. The token stays in memory and is not saved."
             textSize = 12f; setTextColor(0xFF8298AE.toInt())
         }
         content.addView(tokenHelp, marginParams(bottom = 16))
@@ -142,7 +152,15 @@ class MainActivity : Activity(), FreefallConnection.Listener {
         sendButton.isEnabled = false
         sendButton.setOnClickListener {
             val ok = FreefallRuntime.connection?.sendTask(taskInput.text.toString()) == true
-            setStatus(if (ok) "Task sent to the desktop brain." else "Not ready yet. Connect to the brain first.")
+            setStatus(if (ok) "Task sent to the Freefall brain." else "Not ready yet. Connect and start screen sharing first.")
+        }
+        voiceButton = button("Speak a task").also { content.addView(it, marginParams(bottom = 18)) }
+        voiceButton.isEnabled = false
+        voiceButton.setOnClickListener {
+            if (speechListening) {
+                stopVoiceInput()
+                setStatus("Voice input cancelled.")
+            } else startVoiceInput()
         }
 
         section(content, "STATUS")
@@ -155,7 +173,7 @@ class MainActivity : Activity(), FreefallConnection.Listener {
         content.addView(statusText, marginParams(bottom = 22))
 
         content.addView(TextView(this).apply {
-            text = "Privacy: screen sharing is opt-in. Android shows its own screen-capture prompt and a persistent notification. Password-type accessibility nodes are excluded and detectable password rectangles are blacked out before frames are sent. Keep the accessibility service enabled while sharing; masking cannot be guaranteed for apps that hide their fields from Android accessibility."
+            text = "Privacy: screen sharing is opt-in. With Freefall Accessibility enabled, detectable password fields are excluded and blacked out. You can explicitly choose to share without Accessibility, but password fields may then be visible in frames. Voice uses Android speech recognition; if on-device recognition is unavailable, your configured speech service may process the audio."
             textSize = 12f; setTextColor(0xFF8298AE.toInt())
         }, matchWrap())
 
@@ -172,10 +190,11 @@ class MainActivity : Activity(), FreefallConnection.Listener {
         if (mode == "drive" && !driveConsent.isChecked) {
             setStatus("Drive is blocked until you explicitly check the consent box."); return
         }
-        if (!isAccessibilityEnabled() || FreefallAccessibilityService.instance == null) {
+        val accessibilityReady = isAccessibilityEnabled() && FreefallAccessibilityService.instance != null
+        if (mode == "drive" && !accessibilityReady) {
             AlertDialog.Builder(this)
-                .setTitle("Enable Android Accessibility")
-                .setMessage("Freefall needs Accessibility while screen sharing to keep password fields out of the accessibility tree and to perform authorized phone actions. Enable Freefall in Android Accessibility settings, then return here.")
+                .setTitle("Drive needs Accessibility")
+                .setMessage("Enable Freefall Accessibility before connecting in Drive mode. It allows approved touch gestures on this phone. Connection, dry-run and guide do not require it.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Open settings") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 .show()
@@ -194,12 +213,14 @@ class MainActivity : Activity(), FreefallConnection.Listener {
         val dm = realDisplaySize()
         FreefallRuntime.selectedMode = mode
         FreefallRuntime.driveConsent = mode == "drive" && driveConsent.isChecked
+        FreefallRuntime.accessibilityAvailable = accessibilityReady
+        FreefallRuntime.allowUnverifiedCapture = false
         val conn = FreefallConnection(
             this,
             mode,
             dm.first,
             dm.second,
-            accessibilityEnabled = true,
+            accessibilityEnabled = accessibilityReady,
             token = tokenInput.text.toString()
         )
         pendingConnection = conn
@@ -214,11 +235,31 @@ class MainActivity : Activity(), FreefallConnection.Listener {
             captureStarted = false
             captureButton.text = "Start screen sharing"
             sendButton.isEnabled = false
+            voiceButton.isEnabled = false
+            stopVoiceInput()
             setStatus("Screen sharing stopped.")
             return
         }
         if (FreefallRuntime.connection == null) { setStatus("Connect to the brain first."); return }
-        if (!isAccessibilityEnabled() || FreefallAccessibilityService.instance == null) { setStatus("Freefall Accessibility is not active. Enable it in Android settings, return here, and retry."); return }
+        val accessibilityReady = isAccessibilityEnabled() && FreefallAccessibilityService.instance != null
+        if (accessibilityReady) {
+            FreefallRuntime.allowUnverifiedCapture = false
+            requestScreenCapturePermission()
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle("Share without password masking?")
+                .setMessage("Screen sharing works without Accessibility, but password fields cannot be reliably masked. Only continue if the visible screen is safe to transmit.")
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton("Enable Accessibility") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                .setPositiveButton("Share without masking") { _, _ ->
+                    FreefallRuntime.allowUnverifiedCapture = true
+                    requestScreenCapturePermission()
+                }
+                .show()
+        }
+    }
+
+    private fun requestScreenCapturePermission() {
         val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         startActivityForResult(projectionManager.createScreenCaptureIntent(), captureRequestCode)
     }
@@ -239,6 +280,9 @@ class MainActivity : Activity(), FreefallConnection.Listener {
         captureButton.isEnabled = false
         captureButton.text = "Start screen sharing"
         sendButton.isEnabled = false
+        voiceButton.isEnabled = false
+        stopVoiceInput()
+        FreefallRuntime.allowUnverifiedCapture = false
     }
 
     override fun onStatus(message: String) = runOnUiThread {
@@ -246,6 +290,7 @@ class MainActivity : Activity(), FreefallConnection.Listener {
             captureStarted = false
             captureButton.text = "Start screen sharing"
             sendButton.isEnabled = false
+            voiceButton.isEnabled = false
         }
         setStatus(message)
     }
@@ -257,6 +302,7 @@ class MainActivity : Activity(), FreefallConnection.Listener {
             if (!decider.isNullOrBlank()) append("\nSafety decider: $decider")
             if (!missingKey.isNullOrBlank()) append("\nMissing configuration: $missingKey")
             append("\n\nWhen you start screen sharing, Android will show its own screen-capture permission prompt. Frames are sent to this brain and may be processed by the configured AI provider.")
+            if (!FreefallRuntime.accessibilityAvailable) append("\n\nAccessibility is off. You can enable it for password-field masking and touch control, or explicitly continue with screen sharing without masking.")
         }
         AlertDialog.Builder(this)
             .setTitle("Review before sharing")
@@ -266,6 +312,7 @@ class MainActivity : Activity(), FreefallConnection.Listener {
             .setPositiveButton("Continue") { _, _ ->
                 captureButton.isEnabled = true
                 sendButton.isEnabled = false
+                voiceButton.isEnabled = false
                 connectButton.isEnabled = true
                 setStatus("Connected. Start screen sharing when you're ready.")
             }
@@ -305,16 +352,132 @@ class MainActivity : Activity(), FreefallConnection.Listener {
         captureButton.isEnabled = false
         captureButton.text = "Start screen sharing"
         sendButton.isEnabled = false
+        voiceButton.isEnabled = false
+        stopVoiceInput()
         FreefallRuntime.connection = null
+        FreefallRuntime.allowUnverifiedCapture = false
         pendingConnection = null
         setStatus(message)
     }
 
-    override fun onResume() { super.onResume(); refreshAccessibilityStatus() }
+    override fun onResume() {
+        super.onResume()
+        refreshAccessibilityStatus()
+        FreefallRuntime.accessibilityAvailable = isAccessibilityEnabled() && FreefallAccessibilityService.instance != null
+    }
 
     override fun onDestroy() {
+        stopVoiceInput()
+        speechRecognizer?.destroy()
+        speechRecognizer = null
         if (isFinishing) stopConnection()
         super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Android 13; kept for API 26 compatibility")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == microphoneRequestCode) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED && pendingVoiceStart) {
+                pendingVoiceStart = false
+                startVoiceInput()
+            } else {
+                pendingVoiceStart = false
+                setStatus("Microphone permission was not granted. Typed tasks still work.")
+            }
+        }
+    }
+
+    private fun startVoiceInput() {
+        if (!FreefallRuntime.captureActive) {
+            setStatus("Start screen sharing before sending a voice task.")
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingVoiceStart = true
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), microphoneRequestCode)
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            setStatus("No Android speech-recognition service is installed. Typed tasks are still available.")
+            return
+        }
+        stopVoiceInput()
+        speechRecognizer = try {
+            if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(this)
+            }
+        } catch (e: Exception) {
+            setStatus("Could not start Android speech recognition: " + (e.message ?: "unknown error"))
+            return
+        }
+        speechRecognizer?.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) = runOnUiThread { setStatus("Listening… speak your task now.") }
+            override fun onBeginningOfSpeech() = Unit
+            override fun onRmsChanged(rmsdB: Float) = Unit
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+            override fun onEndOfSpeech() = runOnUiThread { voiceButton.text = "Processing speech…" }
+            override fun onError(error: Int) = runOnUiThread {
+                speechListening = false
+                voiceButton.text = "Speak a task"
+                setStatus(speechErrorText(error))
+            }
+            override fun onResults(results: Bundle?) = runOnUiThread {
+                speechListening = false
+                voiceButton.text = "Speak a task"
+                val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                if (words.isBlank()) {
+                    setStatus("No speech was recognized. Tap Speak a task and try again.")
+                } else {
+                    taskInput.setText(words)
+                    val sent = FreefallRuntime.connection?.sendTask(words, spoken = true) == true
+                    setStatus(if (sent) "Voice task sent to Freefall." else "Speech transcribed, but the task could not be sent. Check the connection and screen sharing.")
+                }
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                if (!partial.isNullOrBlank()) runOnUiThread { taskInput.setText(partial) }
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+        })
+        val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+        }
+        try {
+            speechListening = true
+            voiceButton.text = "Listening… tap to stop"
+            speechRecognizer?.startListening(speechIntent)
+        } catch (e: Exception) {
+            speechListening = false
+            voiceButton.text = "Speak a task"
+            setStatus("Voice recognition failed to start: " + (e.message ?: "unknown error"))
+        }
+    }
+
+    private fun stopVoiceInput() {
+        if (speechListening) {
+            try { speechRecognizer?.cancel() } catch (_: Exception) { }
+        }
+        speechListening = false
+        if (::voiceButton.isInitialized) voiceButton.text = "Speak a task"
+    }
+
+    private fun speechErrorText(error: Int): String = when (error) {
+        SpeechRecognizer.ERROR_AUDIO -> "Microphone audio error. Try again."
+        SpeechRecognizer.ERROR_CLIENT -> "Speech recognition was cancelled."
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required for voice tasks."
+        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech recognition needs a network connection on this device."
+        SpeechRecognizer.ERROR_NO_MATCH -> "No speech was recognized. Try speaking more clearly."
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognition is busy. Try again in a moment."
+        SpeechRecognizer.ERROR_SERVER -> "The Android speech service returned an error."
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech was heard. Tap Speak a task and try again."
+        else -> "Speech recognition failed (code " + error + ")."
     }
 
     private fun refreshAccessibilityStatus() {
