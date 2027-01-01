@@ -1,0 +1,11 @@
+<resources>
+    <style name="FreefallTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#67E8D4</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#07111E</item>
+        <item name="android:navigationBarColor">#07111E</item>
+        <item name="android:windowBackground">#07111E</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Freefall</string>
+    <string name="accessibility_description">Lets Freefall inspect visible interface labels and perform actions you explicitly authorize while a session is active. Password fields are excluded from accessibility results.</string>
+</resources>
