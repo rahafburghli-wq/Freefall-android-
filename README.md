@@ -5,7 +5,7 @@ An Android client for the Freefall 0.6.0 desktop brain. This is a native Kotlin/
 ## What it does in this first port
 
 - Connects to a running Freefall brain over the v1 WebSocket protocol at `/v1/session`. Connection, dry-run and guide do not require Android Accessibility.
-- Sends typed tasks and push-to-talk voice tasks. Voice uses Android's microphone permission and speech-recognition service, then marks the transcript as spoken in the Freefall protocol; raw microphone audio is not streamed to the brain.
+- Sends typed tasks and push-to-talk voice tasks whenever the desktop session is connected; screen sharing is optional for text and voice. Voice uses Android's microphone permission and speech-recognition service, then marks the transcript as spoken in the Freefall protocol; raw microphone audio is not streamed to the brain.
 - Requests Android's system MediaProjection permission before any screen frames are sent.
 - Captures the phone display, resizes frames to a maximum width of 1600 px, JPEG-compresses them, and sends the v1 binary frame packet followed by `media.frame.meta`.
 - Uses an explicitly enabled Android AccessibilityService for visible UI element discovery, password-field masking and a limited set of phone touch actions. Drive requires this service; connecting and dry-run/guide do not.
@@ -25,7 +25,7 @@ This is an experimental first Android client, not a complete port of the Windows
 
 ## Voice input and permissions
 
-Tap **Speak a task** after connecting and starting screen sharing. On first use Android asks for microphone permission. The app prefers on-device recognition when available; otherwise the phone's configured speech recognizer may process the audio. Only recognized text is sent to Freefall with `spoken: true`; the raw microphone recording is not uploaded by this client.
+Tap **Speak a task** after connecting to the desktop brain. Screen sharing is optional for voice and text tasks. On first use Android asks for microphone permission. The app prefers on-device recognition when available; otherwise the phone's configured speech recognizer may process the audio. Only recognized text is sent to Freefall with `spoken: true`; the raw microphone recording is not uploaded by this client.
 
 ## Requirements
 
