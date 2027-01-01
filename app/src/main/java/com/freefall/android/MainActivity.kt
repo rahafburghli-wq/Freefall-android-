@@ -39,6 +39,7 @@ class MainActivity : Activity(), FreefallConnection.Listener {
     private lateinit var accessibilityButton: Button
     private var pendingConnection: FreefallConnection? = null
     private var captureStarted = false
+    private var sessionReady = false
     private var cleartextWarningAcceptedUrl: String? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var speechListening = false
@@ -141,7 +142,8 @@ class MainActivity : Activity(), FreefallConnection.Listener {
         accessibilityButton.setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         captureButton = button("Start screen sharing").also { content.addView(it, marginParams(bottom = 18)) }
         captureButton.setOnClickListener { toggleCapture() }
-        captureButton.isEnabled = false
+        // Keep these controls tappable so an unconnected app explains what is needed.
+        captureButton.isEnabled = true
 
         section(content, "TASK")
         taskInput = field("What should Freefall do?", "Summarize this page and suggest next steps.").apply {
@@ -149,13 +151,13 @@ class MainActivity : Activity(), FreefallConnection.Listener {
         }
         content.addView(taskInput, marginParams(bottom = 10))
         sendButton = button("Send task").also { content.addView(it, marginParams(bottom = 18)) }
-        sendButton.isEnabled = false
+        sendButton.isEnabled = true
         sendButton.setOnClickListener {
             val ok = FreefallRuntime.connection?.sendTask(taskInput.text.toString()) == true
-            setStatus(if (ok) "Task sent to the Freefall brain." else "Not ready yet. Connect and start screen sharing first.")
+            setStatus(if (ok) "Task sent to the Freefall brain." else "Connect to the Freefall brain first. Screen sharing is optional for text and voice tasks.")
         }
         voiceButton = button("Speak a task").also { content.addView(it, marginParams(bottom = 18)) }
-        voiceButton.isEnabled = false
+        voiceButton.isEnabled = true
         voiceButton.setOnClickListener {
             if (speechListening) {
                 stopVoiceInput()
@@ -234,13 +236,11 @@ class MainActivity : Activity(), FreefallConnection.Listener {
             stopCaptureService()
             captureStarted = false
             captureButton.text = "Start screen sharing"
-            sendButton.isEnabled = false
-            voiceButton.isEnabled = false
             stopVoiceInput()
-            setStatus("Screen sharing stopped.")
+            setStatus("Screen sharing stopped. You can still send typed or voice tasks.")
             return
         }
-        if (FreefallRuntime.connection == null) { setStatus("Connect to the brain first."); return }
+        if (!sessionReady || FreefallRuntime.connection == null) { setStatus("Connect to the Freefall brain first. The Android screen-sharing permission prompt appears after connection."); return }
         val accessibilityReady = isAccessibilityEnabled() && FreefallAccessibilityService.instance != null
         if (accessibilityReady) {
             FreefallRuntime.allowUnverifiedCapture = false
@@ -276,11 +276,12 @@ class MainActivity : Activity(), FreefallConnection.Listener {
         pendingConnection?.disconnect()
         pendingConnection = null
         FreefallRuntime.connection = null
+        sessionReady = false
         connectButton.isEnabled = true
-        captureButton.isEnabled = false
+        captureButton.isEnabled = true
         captureButton.text = "Start screen sharing"
-        sendButton.isEnabled = false
-        voiceButton.isEnabled = false
+        sendButton.isEnabled = true
+        voiceButton.isEnabled = true
         stopVoiceInput()
         FreefallRuntime.allowUnverifiedCapture = false
     }
@@ -289,8 +290,6 @@ class MainActivity : Activity(), FreefallConnection.Listener {
         if (captureStarted && !FreefallRuntime.captureActive) {
             captureStarted = false
             captureButton.text = "Start screen sharing"
-            sendButton.isEnabled = false
-            voiceButton.isEnabled = false
         }
         setStatus(message)
     }
@@ -310,9 +309,10 @@ class MainActivity : Activity(), FreefallConnection.Listener {
             .setCancelable(false)
             .setNegativeButton("Disconnect") { _, _ -> stopConnection(); setStatus("Disconnected before screen sharing.") }
             .setPositiveButton("Continue") { _, _ ->
+                sessionReady = true
                 captureButton.isEnabled = true
-                sendButton.isEnabled = false
-                voiceButton.isEnabled = false
+                sendButton.isEnabled = true
+                voiceButton.isEnabled = true
                 connectButton.isEnabled = true
                 setStatus("Connected. Start screen sharing when you're ready.")
             }
@@ -348,11 +348,12 @@ class MainActivity : Activity(), FreefallConnection.Listener {
     override fun onDisconnected(message: String) = runOnUiThread {
         stopCaptureService()
         captureStarted = false
+        sessionReady = false
         connectButton.isEnabled = true
-        captureButton.isEnabled = false
+        captureButton.isEnabled = true
         captureButton.text = "Start screen sharing"
-        sendButton.isEnabled = false
-        voiceButton.isEnabled = false
+        sendButton.isEnabled = true
+        voiceButton.isEnabled = true
         stopVoiceInput()
         FreefallRuntime.connection = null
         FreefallRuntime.allowUnverifiedCapture = false
@@ -389,8 +390,8 @@ class MainActivity : Activity(), FreefallConnection.Listener {
     }
 
     private fun startVoiceInput() {
-        if (!FreefallRuntime.captureActive) {
-            setStatus("Start screen sharing before sending a voice task.")
+        if (!sessionReady || FreefallRuntime.connection == null) {
+            setStatus("Connect to the Freefall brain first. Voice tasks do not require screen sharing.")
             return
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -433,7 +434,7 @@ class MainActivity : Activity(), FreefallConnection.Listener {
                 } else {
                     taskInput.setText(words)
                     val sent = FreefallRuntime.connection?.sendTask(words, spoken = true) == true
-                    setStatus(if (sent) "Voice task sent to Freefall." else "Speech transcribed, but the task could not be sent. Check the connection and screen sharing.")
+                    setStatus(if (sent) "Voice task sent to Freefall." else "Speech was transcribed, but it could not be sent. Check the desktop connection.")
                 }
             }
             override fun onPartialResults(partialResults: Bundle?) {
