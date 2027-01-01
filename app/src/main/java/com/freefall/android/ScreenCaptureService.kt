@@ -132,13 +132,20 @@ class ScreenCaptureService : Service() {
 
             // Mask every currently detectable password field before the image leaves the phone.
             val service = FreefallAccessibilityService.instance
-            val secretRects = service?.secretRectsForCapture()
+            val secretRects = when {
+                FreefallRuntime.allowUnverifiedCapture -> emptyList()
+                service == null -> null
+                else -> service.secretRectsForCapture()
+            }
             if (secretRects == null) {
-                if (!maskUnavailableReported) FreefallRuntime.connection?.reportStatus("Holding screen frames: Android could not verify all visible password fields. Frames are paused until a complete accessibility scan is available.")
+                val reason = "Screen frames paused: enable Freefall Accessibility to mask detected password fields, or stop sharing and explicitly allow unmasked capture."
+                FreefallRuntime.connection?.reportFramesHeld(reason)
+                if (!maskUnavailableReported) FreefallRuntime.connection?.reportStatus(reason)
                 maskUnavailableReported = true
                 return
             }
             maskUnavailableReported = false
+            FreefallRuntime.connection?.reportFramesHeld(null)
             if (secretRects.isNotEmpty()) {
                 val canvas = Canvas(frameBitmap)
                 val paint = Paint().apply { color = android.graphics.Color.BLACK; style = Paint.Style.FILL }
