@@ -55,8 +55,25 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure runner Android SDK
+        shell: bash
+        run: |
+          sdk_root="/usr/local/lib/android/sdk"
+          if [[ ! -d "$sdk_root" ]]; then
+            echo "Android SDK was not found at $sdk_root" >&2
+            exit 1
+          fi
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          echo "$sdk_root/platform-tools" >> "$GITHUB_PATH"
+          tool_dir="$(find "$sdk_root/cmdline-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          echo "$tool_dir/bin" >> "$GITHUB_PATH"
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses
 
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
